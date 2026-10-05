@@ -1,0 +1,330 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+
+// =====================================================
+// 1. SETTINGS
+// =====================================================
+
+const char* ssid = "vidhisha";
+const char* password = "12345678";
+
+const char* supabaseUrl = "https://czezvzubgsllhghrsyqk.supabase.co";
+const char* supabaseKey = "sb_publishable_9J5Gk1ZtNavyzWQ9wfYHnQ_lmt6RjDT";
+
+const unsigned long displayInterval = 500;    // OLED + serial refresh: 0.5 s
+const unsigned long uploadInterval  = 2000;   // website upload: 2 s
+const unsigned long blinkInterval   = 12000;  // blink every 12 s
+const unsigned long blinkDuration   = 150;    // eyes closed for 150 ms
+
+
+// =====================================================
+// 2. OLED
+// =====================================================
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+#define OLED_RESET -1
+#define SCREEN_ADDRESS 0x3C
+
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
+
+// =====================================================
+// 3. SENSOR + STATE
+// =====================================================
+
+#define SOIL_PIN 34
+
+volatile int moisture = 0;   // shared between display loop and upload task
+
+unsigned long lastDisplay = 0;
+unsigned long lastBlink = 0;
+unsigned long blinkEnd = 0;
+bool eyesClosed = false;
+
+
+// =====================================================
+// 4. WIFI
+// =====================================================
+
+void connectWiFi() {
+  Serial.print("Connecting to WiFi");
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(ssid, password);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println();
+  Serial.println("WiFi connected!");
+  Serial.print("IP Address: ");
+  Serial.println(WiFi.localIP());
+}
+
+
+// =====================================================
+// 5. SUPABASE UPLOAD (runs in its own task)
+// =====================================================
+
+void sendToSupabase(int value) {
+
+  WiFiClientSecure client;
+  client.setInsecure();   // testing only
+
+  HTTPClient http;
+  http.setTimeout(5000);
+
+  String url = String(supabaseUrl) + "/rest/v1/plant_readings";
+
+  http.begin(client, url);
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("apikey", supabaseKey);
+  http.addHeader("Authorization", "Bearer " + String(supabaseKey));
+  http.addHeader("Prefer", "return=minimal");
+
+  String jsonData =
+    "{\"device_id\":\"ESP32_001\",\"moisture\":" + String(value) + "}";
+
+  int code = http.POST(jsonData);
+
+  Serial.print("Upload -> ");
+  Serial.print(jsonData);
+  Serial.print(" | HTTP ");
+  Serial.println(code);
+
+  http.end();
+}
+
+void uploadTask(void* parameter) {
+  for (;;) {
+
+    if (WiFi.status() != WL_CONNECTED) {
+      Serial.println("WiFi lost, reconnecting...");
+      WiFi.reconnect();
+      vTaskDelay(5000 / portTICK_PERIOD_MS);
+      continue;
+    }
+
+    sendToSupabase(moisture);
+
+    vTaskDelay(uploadInterval / portTICK_PERIOD_MS);
+  }
+}
+
+
+// =====================================================
+// 6. DRAWING HELPERS
+// =====================================================
+
+void drawEyes() {
+  if (eyesClosed) {
+    display.drawLine(42, 25, 50, 25, SSD1306_WHITE);
+    display.drawLine(78, 25, 86, 25, SSD1306_WHITE);
+  } else {
+    display.fillCircle(46, 25, 4, SSD1306_WHITE);
+    display.fillCircle(82, 25, 4, SSD1306_WHITE);
+  }
+}
+
+void drawPlant() {
+  display.drawLine(64, 45, 64, 54, SSD1306_WHITE);
+  display.drawLine(64, 48, 57, 45, SSD1306_WHITE);
+  display.drawLine(64, 48, 71, 45, SSD1306_WHITE);
+}
+
+void drawMoisture() {
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(5, 56);
+  display.print("Moisture: ");
+  display.print((int)moisture);
+  display.print("%");
+}
+
+void drawTitle(int x, const char* text) {
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(x, 2);
+  display.print(text);
+}
+
+
+// =====================================================
+// 7. FACES
+// =====================================================
+
+void drawHappyFace() {
+  display.clearDisplay();
+  drawEyes();
+  display.drawLine(55, 36, 59, 40, SSD1306_WHITE);
+  display.drawLine(59, 40, 64, 40, SSD1306_WHITE);
+  display.drawLine(64, 40, 69, 40, SSD1306_WHITE);
+  display.drawLine(69, 40, 73, 36, SSD1306_WHITE);
+  drawPlant();
+  drawTitle(5, "HAPPY PLANT!");
+  drawMoisture();
+  display.display();
+}
+
+void drawHealthyFace() {
+  display.clearDisplay();
+  drawEyes();
+  display.drawLine(55, 38, 73, 38, SSD1306_WHITE);
+  drawPlant();
+  drawTitle(20, "HEALTHY!");
+  drawMoisture();
+  display.display();
+}
+
+void drawOkayFace() {
+  display.clearDisplay();
+  drawEyes();
+  display.drawLine(56, 39, 72, 39, SSD1306_WHITE);
+  drawPlant();
+  drawTitle(25, "I'M OKAY");
+  drawMoisture();
+  display.display();
+}
+
+void drawThirstyFace() {
+  display.clearDisplay();
+  drawEyes();
+  display.drawLine(56, 42, 60, 39, SSD1306_WHITE);
+  display.drawLine(60, 39, 68, 39, SSD1306_WHITE);
+  display.drawLine(68, 39, 72, 42, SSD1306_WHITE);
+  drawPlant();
+  drawTitle(25, "THIRSTY!");
+  drawMoisture();
+  display.display();
+}
+
+void drawCryingFace() {
+  display.clearDisplay();
+  drawEyes();
+  display.fillCircle(46, 33, 2, SSD1306_WHITE);
+  display.fillCircle(82, 33, 2, SSD1306_WHITE);
+  display.drawLine(56, 43, 60, 40, SSD1306_WHITE);
+  display.drawLine(60, 40, 68, 40, SSD1306_WHITE);
+  display.drawLine(68, 40, 72, 43, SSD1306_WHITE);
+  drawPlant();
+  drawTitle(18, "WATER ME!");
+  drawMoisture();
+  display.display();
+}
+
+void displayPlant() {
+  int m = moisture;
+  if (m >= 80)      drawHappyFace();
+  else if (m >= 60) drawHealthyFace();
+  else if (m >= 40) drawOkayFace();
+  else if (m >= 20) drawThirstyFace();
+  else              drawCryingFace();
+}
+
+
+// =====================================================
+// 8. SENSOR READING (average of 8 samples = steadier value)
+// =====================================================
+
+int readMoisture(int &rawOut) {
+  long sum = 0;
+  for (int i = 0; i < 8; i++) {
+    sum += analogRead(SOIL_PIN);
+    delay(2);
+  }
+  rawOut = sum / 8;
+
+  int pct = map(rawOut, 4095, 0, 0, 100);
+  return constrain(pct, 0, 100);
+}
+
+
+// =====================================================
+// 9. SETUP
+// =====================================================
+
+void setup() {
+  Serial.begin(115200);
+
+  Wire.begin(21, 22);
+  delay(250);
+
+  if (!display.begin(SSD1306_SWITCHCAPVCC, SCREEN_ADDRESS)) {
+    Serial.println("OLED initialization failed!");
+    while (true);
+  }
+
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(1);
+  display.setCursor(20, 25);
+  display.println("Smart Plant");
+  display.setCursor(35, 40);
+  display.println("Starting...");
+  display.display();
+  delay(1500);
+
+  connectWiFi();
+
+  display.clearDisplay();
+  display.setCursor(15, 25);
+  display.println("WiFi Connected!");
+  display.display();
+  delay(1000);
+
+  // first reading before the upload task starts
+  int raw;
+  moisture = readMoisture(raw);
+
+  // start background upload task on core 0
+  xTaskCreatePinnedToCore(uploadTask, "uploadTask", 8192, NULL, 1, NULL, 0);
+}
+
+
+// =====================================================
+// 10. MAIN LOOP (non-blocking)
+// =====================================================
+
+void loop() {
+  unsigned long now = millis();
+
+  // ---- Read sensor + refresh OLED every 0.5 s ----
+  if (now - lastDisplay >= displayInterval) {
+    lastDisplay = now;
+
+    int raw;
+    moisture = readMoisture(raw);
+
+    Serial.print("Raw: ");
+    Serial.print(raw);
+    Serial.print(" | Moisture: ");
+    Serial.print((int)moisture);
+    Serial.println("%");
+
+    displayPlant();
+  }
+
+  // ---- Start a blink ----
+  if (!eyesClosed && now - lastBlink >= blinkInterval) {
+    eyesClosed = true;
+    blinkEnd = now + blinkDuration;
+    lastBlink = now;
+    displayPlant();
+  }
+
+  // ---- End a blink ----
+  if (eyesClosed && now >= blinkEnd) {
+    eyesClosed = false;
+    displayPlant();
+  }
+
+  delay(10);
+}
