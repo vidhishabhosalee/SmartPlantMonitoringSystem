@@ -1,0 +1,36 @@
+## 🔌 Circuit Connections
+
+### 1. OLED Display (I2C) to ESP32
+
+| OLED Pin | ESP32 Pin |
+|----------|-----------|
+| VCC      | 3.3V      |
+| GND      | GND       |
+| SDA      | GPIO 21 (D21) |
+| SCL      | GPIO 22 (D22) |
+
+### 2. Soil Moisture Sensor to ESP32
+
+| Sensor Pin | ESP32 Pin |
+|------------|-----------|
+| VCC        | 3.3V      |
+| GND        | GND       |
+| AO         | GPIO 32 (D32) |
+
+### 3. Breadboard Connections
+- ESP32 is connected to the OLED display and soil moisture sensor using jumper wires.
+- All GND connections are connected to a common ground.
+- The OLED display communicates with ESP32 using I2C protocol.
+- The soil moisture sensor sends analog readings to GPIO 32.
+
+### 4. Connection Summary
+
+| Component | ESP32 Pin |
+|-----------|-----------|
+| OLED VCC  | 3.3V      |
+| OLED GND  | GND       |
+| OLED SDA  | D21       |
+| OLED SCL  | D22       |
+| Sensor VCC | 3.3V     |
+| Sensor GND | GND      |
+| Sensor AO  | D32      |
